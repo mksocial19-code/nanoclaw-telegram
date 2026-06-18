@@ -82,6 +82,14 @@ export interface TaskRunLog {
   error: string | null;
 }
 
+export interface InlineButton {
+  text: string;
+  data?: string;
+  url?: string;
+  style?: 'success' | 'danger' | 'primary';
+  icon_custom_emoji_id?: string;
+}
+
 // --- Channel abstraction ---
 
 export interface Channel {
@@ -95,6 +103,12 @@ export interface Channel {
   setTyping?(jid: string, isTyping: boolean): Promise<void>;
   // Optional: sync group/chat names from the platform.
   syncGroups?(force: boolean): Promise<void>;
+  // Optional: send a message with an inline keyboard.
+  sendMessageWithButtons?(
+    jid: string,
+    text: string,
+    buttons: InlineButton[][],
+  ): Promise<void>;
 }
 
 // Callback type that channels use to deliver inbound messages

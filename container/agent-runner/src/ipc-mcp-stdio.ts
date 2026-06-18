@@ -68,6 +68,50 @@ server.tool(
 );
 
 server.tool(
+  'send_message_with_buttons',
+  `Send a Telegram message with inline keyboard buttons. Button taps arrive as synthetic incoming messages: "[Callback: <data>] on message <id>".
+
+Use for confirmations and compact choices. Keep keyboards small: max 4 rows and 4 buttons per row. Use callback data up to Telegram's 64-byte limit. Optional style may be "success", "danger", or "primary" on Telegram clients/Bot API versions that support native colors; include an emoji prefix in button text as a fallback visual cue.`,
+  {
+    text: z.string().describe('Message text. Markdown is supported.'),
+    buttons: z
+      .array(
+        z.array(
+          z
+            .object({
+              text: z
+                .string()
+                .describe('Button label, preferably with an emoji prefix.'),
+              data: z.string().max(64).optional().describe('Callback data.'),
+              url: z.string().url().optional().describe('URL button target.'),
+              style: z.enum(['success', 'danger', 'primary']).optional(),
+              icon_custom_emoji_id: z.string().optional(),
+            })
+            .refine((button) => Boolean(button.data) !== Boolean(button.url), {
+              message: 'Set exactly one of data or url.',
+            }),
+        ).max(4),
+      )
+      .max(4)
+      .describe('Rows of buttons, max 4x4.'),
+  },
+  async (args) => {
+    writeIpcFile(MESSAGES_DIR, {
+      type: 'message_with_buttons',
+      chatJid,
+      text: args.text,
+      buttons: args.buttons,
+      groupFolder,
+      timestamp: new Date().toISOString(),
+    });
+
+    return {
+      content: [{ type: 'text' as const, text: 'Message with buttons sent.' }],
+    };
+  },
+);
+
+server.tool(
   'schedule_task',
   `Schedule a recurring or one-time task. The task will run as a full agent with access to all tools. Returns the task ID for future reference. To modify an existing task, use update_task instead.
 

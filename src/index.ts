@@ -717,6 +717,18 @@ async function main(): Promise<void> {
       if (!channel) throw new Error(`No channel for JID: ${jid}`);
       return channel.sendMessage(jid, text);
     },
+    sendMessageWithButtons: async (jid, text, buttons) => {
+      const channel = findChannel(channels, jid);
+      if (!channel) throw new Error(`No channel for JID: ${jid}`);
+      if (!channel.sendMessageWithButtons) {
+        logger.warn(
+          { jid, channel: channel.name },
+          'Channel does not support inline buttons, dropping IPC message',
+        );
+        return;
+      }
+      await channel.sendMessageWithButtons(jid, text, buttons);
+    },
     registeredGroups: () => registeredGroups,
     registerGroup,
     syncGroups: async (force: boolean) => {

@@ -10,6 +10,7 @@ import { resolveGroupFolderPath } from '../group-folder.js';
 import { logger } from '../logger.js';
 import { registerChannel, ChannelOpts } from './registry.js';
 import {
+  InlineButton,
   Channel,
   OnChatMetadata,
   OnInboundMessage,
@@ -90,7 +91,10 @@ export class TelegramChannel implements Channel {
       const fileUrl = `https://api.telegram.org/file/bot${this.botToken}/${file.file_path}`;
       const resp = await fetch(fileUrl);
       if (!resp.ok) {
-        logger.warn({ fileId, status: resp.status }, 'Telegram file download failed');
+        logger.warn(
+          { fileId, status: resp.status },
+          'Telegram file download failed',
+        );
         return null;
       }
 
@@ -336,6 +340,50 @@ export class TelegramChannel implements Channel {
     this.bot.on('message:location', (ctx) => storeMedia(ctx, '[Location]'));
     this.bot.on('message:contact', (ctx) => storeMedia(ctx, '[Contact]'));
 
+    this.bot.on('callback_query:data', async (ctx) => {
+      const chatId = ctx.chat?.id ?? ctx.callbackQuery.message?.chat.id;
+      if (chatId == null) {
+        await ctx.answerCallbackQuery().catch(() => {});
+        return;
+      }
+
+      const chatJid = `tg:${chatId}`;
+      const group = this.opts.registeredGroups()[chatJid];
+      await ctx.answerCallbackQuery().catch((err) => {
+        logger.debug({ err }, 'Failed to answer Telegram callback query');
+      });
+      if (!group) return;
+
+      const timestamp = new Date().toISOString();
+      const senderName =
+        ctx.from?.first_name ||
+        ctx.from?.username ||
+        ctx.from?.id.toString() ||
+        'Unknown';
+      const sender = ctx.from?.id.toString() ?? '';
+      const origMsgId = ctx.callbackQuery.message?.message_id?.toString() ?? '';
+      const isGroup =
+        ctx.chat?.type === 'group' || ctx.chat?.type === 'supergroup';
+
+      this.opts.onChatMetadata(
+        chatJid,
+        timestamp,
+        undefined,
+        'telegram',
+        isGroup,
+      );
+
+      this.opts.onMessage(chatJid, {
+        id: `callback-${ctx.callbackQuery.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        chat_jid: chatJid,
+        sender,
+        sender_name: senderName,
+        content: `[Callback: ${ctx.callbackQuery.data ?? ''}] on message ${origMsgId}`,
+        timestamp,
+        is_from_me: false,
+      });
+    });
+
     // Handle errors gracefully
     this.bot.catch((err) => {
       logger.error({ err: err.message }, 'Telegram bot error');
@@ -357,6 +405,62 @@ export class TelegramChannel implements Channel {
         },
       });
     });
+  }
+
+  async sendMessageWithButtons(
+    jid: string,
+    text: string,
+    buttons: InlineButton[][],
+  ): Promise<void> {
+    if (!this.bot) {
+      logger.warn('Telegram bot not initialized (sendMessageWithButtons)');
+      return;
+    }
+
+    try {
+      const inline_keyboard = buttons.slice(0, 4).map((row) =>
+        row.slice(0, 4).map((btn) => {
+          const base = {
+            text: btn.text,
+            ...(btn.style ? { style: btn.style } : {}),
+            ...(btn.icon_custom_emoji_id
+              ? { icon_custom_emoji_id: btn.icon_custom_emoji_id }
+              : {}),
+          };
+          return btn.url
+            ? { ...base, url: btn.url }
+            : { ...base, callback_data: btn.data ?? '' };
+        }),
+      );
+
+      await this.bot.api.sendMessage(jid.replace(/^tg:/, ''), text, {
+        parse_mode: 'Markdown',
+        reply_markup: { inline_keyboard },
+      });
+    } catch (err) {
+      logger.warn(
+        { jid, err },
+        'Failed to send Telegram message with buttons, falling back',
+      );
+      try {
+        const fallback = buttons
+          .flat()
+          .map(
+            (b) =>
+              `• ${b.text}${b.data ? ` → ${b.data}` : ''}${b.url ? ` → ${b.url}` : ''}`,
+          )
+          .join('\n');
+        await this.bot.api.sendMessage(
+          jid.replace(/^tg:/, ''),
+          fallback ? `${text}\n\n${fallback}` : text,
+        );
+      } catch (fallbackErr) {
+        logger.error(
+          { jid, fallbackErr },
+          'Failed to send Telegram fallback button message',
+        );
+      }
+    }
   }
 
   async sendMessage(

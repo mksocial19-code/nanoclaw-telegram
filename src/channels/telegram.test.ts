@@ -26,9 +26,10 @@ vi.mock('../logger.js', () => ({
 
 // Mock group-folder (used by downloadFile)
 vi.mock('../group-folder.js', () => ({
-  resolveGroupFolderPath: vi.fn((folder: string) => `/tmp/test-groups/${folder}`),
+  resolveGroupFolderPath: vi.fn(
+    (folder: string) => `/tmp/test-groups/${folder}`,
+  ),
 }));
-
 
 // --- Grammy mock ---
 
@@ -186,6 +187,11 @@ async function triggerMediaMessage(
   for (const h of handlers) await h(ctx);
 }
 
+async function triggerCallbackQuery(ctx: any) {
+  const handlers = currentBot().filterHandlers.get('callback_query:data') || [];
+  for (const h of handlers) await h(ctx);
+}
+
 // --- Tests ---
 
 // Helper: flush pending microtasks (for async downloadFile().then() chains)
@@ -200,10 +206,13 @@ describe('TelegramChannel', () => {
     vi.spyOn(fs, 'writeFileSync').mockReturnValue(undefined);
 
     // Mock global fetch for file downloads
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: true,
-      arrayBuffer: vi.fn().mockResolvedValue(new ArrayBuffer(8)),
-    }));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        arrayBuffer: vi.fn().mockResolvedValue(new ArrayBuffer(8)),
+      }),
+    );
   });
 
   afterEach(() => {
@@ -240,6 +249,7 @@ describe('TelegramChannel', () => {
       expect(currentBot().filterHandlers.has('message:sticker')).toBe(true);
       expect(currentBot().filterHandlers.has('message:location')).toBe(true);
       expect(currentBot().filterHandlers.has('message:contact')).toBe(true);
+      expect(currentBot().filterHandlers.has('callback_query:data')).toBe(true);
     });
 
     it('registers error handler on connect', async () => {
@@ -678,7 +688,12 @@ describe('TelegramChannel', () => {
       await channel.connect();
 
       const ctx = createMediaCtx({
-        extra: { photo: [{ file_id: 'small_id', width: 90 }, { file_id: 'large_id', width: 800 }] },
+        extra: {
+          photo: [
+            { file_id: 'small_id', width: 90 },
+            { file_id: 'large_id', width: 800 },
+          ],
+        },
       });
       await triggerMediaMessage('message:photo', ctx);
       await flushPromises();
@@ -707,7 +722,8 @@ describe('TelegramChannel', () => {
       expect(opts.onMessage).toHaveBeenCalledWith(
         'tg:100200300',
         expect.objectContaining({
-          content: '[Photo] (/workspace/group/attachments/photo_1.jpg) Look at this',
+          content:
+            '[Photo] (/workspace/group/attachments/photo_1.jpg) Look at this',
         }),
       );
     });
@@ -738,7 +754,9 @@ describe('TelegramChannel', () => {
       const channel = new TelegramChannel('test-token', opts);
       await channel.connect();
 
-      currentBot().api.getFile.mockResolvedValueOnce({ file_path: 'documents/file_0.pdf' });
+      currentBot().api.getFile.mockResolvedValueOnce({
+        file_path: 'documents/file_0.pdf',
+      });
 
       const ctx = createMediaCtx({
         extra: { document: { file_name: 'report.pdf', file_id: 'doc_id' } },
@@ -750,7 +768,8 @@ describe('TelegramChannel', () => {
       expect(opts.onMessage).toHaveBeenCalledWith(
         'tg:100200300',
         expect.objectContaining({
-          content: '[Document: report.pdf] (/workspace/group/attachments/report.pdf)',
+          content:
+            '[Document: report.pdf] (/workspace/group/attachments/report.pdf)',
         }),
       );
     });
@@ -760,7 +779,9 @@ describe('TelegramChannel', () => {
       const channel = new TelegramChannel('test-token', opts);
       await channel.connect();
 
-      currentBot().api.getFile.mockResolvedValueOnce({ file_path: 'videos/file_0.mp4' });
+      currentBot().api.getFile.mockResolvedValueOnce({
+        file_path: 'videos/file_0.mp4',
+      });
 
       const ctx = createMediaCtx({
         extra: { video: { file_id: 'vid_id' } },
@@ -782,7 +803,9 @@ describe('TelegramChannel', () => {
       const channel = new TelegramChannel('test-token', opts);
       await channel.connect();
 
-      currentBot().api.getFile.mockResolvedValueOnce({ file_path: 'voice/file_0.oga' });
+      currentBot().api.getFile.mockResolvedValueOnce({
+        file_path: 'voice/file_0.oga',
+      });
 
       const ctx = createMediaCtx({
         extra: { voice: { file_id: 'voice_id' } },
@@ -804,7 +827,9 @@ describe('TelegramChannel', () => {
       const channel = new TelegramChannel('test-token', opts);
       await channel.connect();
 
-      currentBot().api.getFile.mockResolvedValueOnce({ file_path: 'audio/file_0.mp3' });
+      currentBot().api.getFile.mockResolvedValueOnce({
+        file_path: 'audio/file_0.mp3',
+      });
 
       const ctx = createMediaCtx({
         extra: { audio: { file_id: 'audio_id', file_name: 'song.mp3' } },
@@ -882,9 +907,13 @@ describe('TelegramChannel', () => {
       const channel = new TelegramChannel('test-token', opts);
       await channel.connect();
 
-      currentBot().api.getFile.mockResolvedValueOnce({ file_path: 'documents/file_0.bin' });
+      currentBot().api.getFile.mockResolvedValueOnce({
+        file_path: 'documents/file_0.bin',
+      });
 
-      const ctx = createMediaCtx({ extra: { document: { file_id: 'doc_id' } } });
+      const ctx = createMediaCtx({
+        extra: { document: { file_id: 'doc_id' } },
+      });
       await triggerMediaMessage('message:document', ctx);
       await flushPromises();
 
@@ -985,6 +1014,68 @@ describe('TelegramChannel', () => {
       await channel.sendMessage('tg:100200300', 'No bot');
 
       // No error, no API call
+    });
+  });
+
+  describe('sendMessageWithButtons', () => {
+    it('sends inline keyboard buttons via bot API', async () => {
+      const opts = createTestOpts();
+      const channel = new TelegramChannel('test-token', opts);
+      await channel.connect();
+
+      await channel.sendMessageWithButtons('tg:100200300', 'Choose', [
+        [
+          { text: '✅ Yes', data: 'yes', style: 'success' },
+          { text: '❌ No', data: 'no', style: 'danger' },
+        ],
+        [{ text: 'Docs', url: 'https://example.com' }],
+      ]);
+
+      expect(currentBot().api.sendMessage).toHaveBeenCalledWith(
+        '100200300',
+        'Choose',
+        {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [
+                { text: '✅ Yes', style: 'success', callback_data: 'yes' },
+                { text: '❌ No', style: 'danger', callback_data: 'no' },
+              ],
+              [{ text: 'Docs', url: 'https://example.com' }],
+            ],
+          },
+        },
+      );
+    });
+
+    it('delivers callback query data as a synthetic incoming message', async () => {
+      const opts = createTestOpts();
+      const channel = new TelegramChannel('test-token', opts);
+      await channel.connect();
+
+      const answerCallbackQuery = vi.fn().mockResolvedValue(undefined);
+      await triggerCallbackQuery({
+        chat: { id: 100200300, type: 'group' },
+        from: { id: 99001, first_name: 'Alice', username: 'alice_user' },
+        callbackQuery: {
+          id: 'cb-1',
+          data: 'yes',
+          message: { message_id: 42, chat: { id: 100200300 } },
+        },
+        answerCallbackQuery,
+      });
+
+      expect(answerCallbackQuery).toHaveBeenCalled();
+      expect(opts.onMessage).toHaveBeenCalledWith(
+        'tg:100200300',
+        expect.objectContaining({
+          sender: '99001',
+          sender_name: 'Alice',
+          content: '[Callback: yes] on message 42',
+          is_from_me: false,
+        }),
+      );
     });
   });
 
